@@ -27,7 +27,7 @@ I spent non-trivial effort on:
 * Install via `cabal install`, ideally also install the `sqlite3` binary
 * Create a read-only api_read token under `~/.fetch-gitlab/gitlab-token`
 * Run `fetch-gitlab` to fetch MRs/Tickets
-* cp `skills/fetch-gitlab/ ~/.claude/skills/` or similar to install the skill file.
+* `cp -r skill/ghc-gitlab ~/.claude/skills/` or similar to install the skill.
 
 Ideally you aquire a snapshot of `gitlab.db` to avoid a very long initial sync.
 
