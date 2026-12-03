@@ -131,6 +131,9 @@ Patches:
   ('jobAndTestViewStatements'): patch 5's @view_jobs@ again as
   @view_mr_jobs@, @view_jobs@ dropped and recreated over every pipeline,
   and @view_test_suites@. Repeatable: the drop is @IF EXISTS@.
+* 7. An index of the system notes, so that @view_links@ reads it rather
+  than every note ('systemNoteStatements'). @IF NOT EXISTS@, so
+  repeatable.
 
 A patch that adds an index ends with @ANALYZE@. Without planner statistics
 SQLite rates an equality on the leading primary key column as cheap and
@@ -153,6 +156,7 @@ schemaPatches =
     , SchemaPatch viewStatements Nothing
     , SchemaPatch (jobLogAndExpiryStatements <> ciViewStatements) Nothing
     , SchemaPatch (testSummaryStatements <> jobAndTestViewStatements) Nothing
+    , SchemaPatch systemNoteStatements Nothing
     ]
 
 {- | A row's own name in GitLab notation: @#123@ for a ticket, @!123@ for a
@@ -181,6 +185,29 @@ refStatements =
     , "CREATE INDEX IF NOT EXISTS records_ref ON records (ref)"
     , "CREATE INDEX IF NOT EXISTS notes_ref ON notes (ref, position)"
     , "DROP INDEX IF EXISTS notes_id"
+    , "ANALYZE"
+    ]
+
+{- | The system notes, indexed apart: GitLab's record of cross-references
+("mentioned in commit …", "closed via merge request …") and other events,
+which @view_links@ reads. @body@ and @system@ are generated from a note's
+JSON, so without an index every query over @view_links@ parses every note
+in the store, nearly half of them not system notes. The index is partial
+(@WHERE system = 1@, as the view says) and holds every column the view
+reads, so the view scans the index alone.
+
+On a GHC store (626,000 notes, 336,000 of them system notes) listing every
+link to a commit went from 4.3 s to 0.2 s, for 52 MB of index (the store is
+800 MB). Rewriting a discussion costs more, the index's share of each
+system note, which is little next to the request that fetched it.
+
+A column the index names cannot be dropped (as with a view): a patch that
+drops one must drop the index first.
+-}
+systemNoteStatements :: [Text]
+systemNoteStatements =
+    [ "CREATE INDEX IF NOT EXISTS notes_system \
+      \ON notes (kind, iid, ref, created_at, body) WHERE system = 1"
     , "ANALYZE"
     ]
 

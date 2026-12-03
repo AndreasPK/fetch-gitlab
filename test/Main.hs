@@ -194,6 +194,7 @@ tests =
             , testCase "a store at patch 1 gains expire_at on what it holds" oldStoreGainsExpiry
             , testCase "ref names the row in GitLab notation" refNamesTheRow
             , testCase "the views answer the common questions" viewsAnswerCommonQuestions
+            , testCase "view_links reads the index of system notes, not every note" linksReadSystemNoteIndex
             , testCase "--backend is parsed" backendFlagParses
             ]
         , testGroup
@@ -606,7 +607,9 @@ oldStoreLosesHasDiscussion = withSystemTempDirectory "fetch-gitlab-test" $ \dir 
         "CREATE TABLE notes (kind TEXT NOT NULL, iid INTEGER NOT NULL, position INTEGER NOT NULL, \
         \rest TEXT NOT NULL, lifted TEXT NOT NULL, \
         \note_id INTEGER GENERATED ALWAYS AS (json_extract(rest, '$.id')) VIRTUAL, \
+        \body TEXT GENERATED ALWAYS AS (json_extract(rest, '$.body')) VIRTUAL, \
         \created_at TEXT GENERATED ALWAYS AS (json_extract(rest, '$.created_at')) VIRTUAL, \
+        \system INTEGER GENERATED ALWAYS AS (json_extract(rest, '$.system')) VIRTUAL, \
         \PRIMARY KEY (kind, iid, position))"
     SQL.execute_ raw "CREATE INDEX notes_id ON notes (note_id)"
     SQL.execute_ raw "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
@@ -735,6 +738,34 @@ refNamesTheRow = withSystemTempDirectory "fetch-gitlab-test" $ \dir -> do
     gone <- SQL.query_ raw "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'notes_id'" :: IO [SQL.Only T.Text]
     assertEqual "a fresh store never gets the notes_id index" [] gone
     SQL.close raw
+
+{- | Schema patch 7: the system notes are indexed apart, with every column
+@view_links@ reads, so the queries that would otherwise parse every note in
+the store (every link to a commit, everything that mentions a ticket) read
+the index alone.
+-}
+linksReadSystemNoteIndex :: Assertion
+linksReadSystemNoteIndex = withSystemTempDirectory "fetch-gitlab-test" $ \dir -> do
+    issues <- decodeFixture "test/data/issues.jsonl" :: IO [Issue]
+    notes <- decodeFixture "test/data/notes.jsonl" :: IO [Note]
+    issue <- firstOf issues
+    let path = dir </> "gitlab.db"
+    withSqliteStore path $ \db -> do
+        storeWriteRecords db [issue]
+        storeWriteDiscussion db issueProxy (issue_iid issue) (fmap encodeTime (issue_updated_at issue)) notes
+    SQL.withConnection path $ \raw -> do
+        indexed <- SQL.query_ raw "SELECT count(*) FROM notes INDEXED BY notes_system WHERE system = 1" :: IO [SQL.Only Int]
+        system <- SQL.query_ raw "SELECT count(*) FROM notes WHERE json_extract(rest, '$.system')" :: IO [SQL.Only Int]
+        assertEqual "the index holds the system notes" system indexed
+        forM_
+            [ "SELECT target, kind, iid, rel FROM view_links WHERE target_kind = 'commit'"
+            , "SELECT ref, rel FROM view_links WHERE target_ref = '#25166'"
+            ]
+            $ \q -> do
+                plan <- SQL.query_ raw ("EXPLAIN QUERY PLAN " <> q) :: IO [(Int, Int, Int, T.Text)]
+                assertBool
+                    (show q <> " reads the notes_system index: " <> show plan)
+                    (any (\(_, _, _, detail) -> "INDEX notes_system" `T.isInfixOf` detail) plan)
 
 {- | Schema patch 4: the views give an agent at a @sqlite3@ prompt the list,
 the thread, the notes, the links and the people without the joins. What
