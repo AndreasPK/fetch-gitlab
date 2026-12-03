@@ -51,6 +51,13 @@
   `view_jobs` renamed; `mrJobsView` keeps patch 5's text unchanged), a
   `view_jobs` over every pipeline (drop + create), and `view_test_suites`.
   Repeatable.
+- Patch 7 (`systemNoteStatements`) adds `notes_system`, a partial index
+  `WHERE system = 1` holding every column `view_links` reads, so the view
+  scans it instead of parsing every note. A column it names (`body`,
+  `system`, `created_at`, `ref`) cannot be dropped until the index is.
+  Repeatable. Pinned by "view_links reads the index of system notes, not
+  every note". Test fixtures of old stores need `body` and `system` on
+  `notes`, as every real store has had.
 - `migrate` runs the unapplied patches and writes the count last, in one
   `BEGIN IMMEDIATE` transaction. A store counted higher than the binary
   knows is left alone; lowering the count would repeat a non-repeatable
