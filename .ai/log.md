@@ -515,3 +515,28 @@ The column the entry above calls `checked_for` is `pipeline_updated_at`
 `updated_at`, so the name says what it is compared with, as
 `discussion_updated_at` does on records. Patch 6 was still unreleased, so
 the table definition changed in place.
+
+## 2026-12-03T01:07+01:00 — decision: how should view_links avoid reading every note?
+
+**Decision.** Schema patch 7: a partial index of the system notes,
+`notes_system ON notes (kind, iid, ref, created_at, body) WHERE system = 1`,
+then `ANALYZE`. `view_links` already filters on `system = 1` and reads only
+those columns, so the planner scans the index alone; the view is unchanged.
+
+**Reason.** `body` and `system` are generated from each note's JSON, so any
+query over `view_links` that is not by `ref` (every link to a commit,
+everything mentioning `#N` by `target_ref`) parsed every note. Measured on a
+copy of the GHC store (800 MB, 626,000 notes, 336,000 system):
+
+- every link to a commit: 4.3 s → 0.2 s; index 52 MB, built in 6 s;
+- rewriting 86,000 notes (delete and insert, SQLite alone): 1.1 s → 2.1 s,
+  which a run does not feel: each discussion is a request.
+
+Not chosen: a narrower index of only the commit-link notes (5.5 MB, 10 ms)
+helps only a query repeating its exact condition, which the view does not;
+a links table kept by triggers would copy the view's parsing of note text
+into trigger SQL and be lost if `notes` were rebuilt. A reader that caches
+what it derives from the links (GHC Navigator does) no longer needs to.
+
+Files: `src/FetchGitLab/Store/Schema.hs`, `test/Main.hs` (90 tests),
+`.ai/summary/Schema.md`.
